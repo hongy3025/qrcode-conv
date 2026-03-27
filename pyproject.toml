@@ -14,3 +14,22 @@ dependencies = [
 
 [project.scripts]
 hello-cli = "main:main"
+
+[dependency-groups]
+dev = [
+    "ruff>=0.15.8",
+]
+
+[tool.ruff]
+# 设置每行最大长度
+line-length = 100
+# 选择 lint 规则
+select = ["E", "F", "I", "W", "UP"]
+# 忽略某些规则
+ignore = []
+
+[tool.ruff.format]
+# 使用单引号
+quote-style = "double"
+# 自动调整缩进
+indent-style = "space"
