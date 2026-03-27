@@ -1,9 +1,7 @@
 import argparse
 import sys
 import cv2
-import numpy as np
 import qrcode
-from PIL import Image
 
 def matrix_to_ascii(matrix, invert=False, mode='half'):
     """
@@ -84,114 +82,38 @@ def decode_qr_image(image_path):
     data, points, _ = detector.detectAndDecode(thresh)
     return data if data else None
 
-def image_to_matrix(image_path):
-    """
-    Fallback method: converts image pixels directly to a boolean matrix.
-    """
-    img = Image.open(image_path).convert('L')
-    threshold = 128
-    img = img.point(lambda p: 255 if p > threshold else 0)
-    
-    width, height = img.size
-    pixels = img.load()
-    
-    left, top, right, bottom = width, height, 0, 0
-    found = False
-    for y in range(height):
-        for x in range(width):
-            if pixels[x, y] == 0:
-                left = min(left, x)
-                top = min(top, y)
-                right = max(right, x)
-                bottom = max(bottom, y)
-                found = True
-    
-    if not found:
-        return None
-
-    img = img.crop((left, top, right + 1, bottom + 1))
-    width, height = img.size
-    pixels = img.load()
-
-    runs = []
-    mid_y = height // 2
-    x = 0
-    while x < width:
-        color = pixels[x, mid_y]
-        run_len = 0
-        while x < width and pixels[x, mid_y] == color:
-            run_len += 1
-            x += 1
-        runs.append(run_len)
-    
-    mid_x = width // 2
-    y = 0
-    while y < height:
-        color = pixels[mid_x, y]
-        run_len = 0
-        while y < height and pixels[mid_x, y] == color:
-            run_len += 1
-            y += 1
-        runs.append(run_len)
-    
-    valid_runs = [r for r in runs if r > 0]
-    module_size = min(valid_runs) if valid_runs else 1
-    
-    num_modules_x = round(width / module_size)
-    num_modules_y = round(height / module_size)
-    ms_x = width / num_modules_x
-    ms_y = height / num_modules_y
-    
-    matrix = []
-    for y in range(num_modules_y):
-        row = []
-        for x in range(num_modules_x):
-            px = int((x + 0.5) * ms_x)
-            py = int((y + 0.5) * ms_y)
-            row.append(pixels[px, py] == 0)
-        matrix.append(row)
-    return matrix
-
-def get_qr_ascii(image_path, invert=False, mode='half', use_fallback=True):
+def get_qr_ascii(image_path, invert=False, mode='half'):
     # Step 1: Try to decode the QR code
     decoded_text = decode_qr_image(image_path)
     
-    if decoded_text:
-        # Step 2: Regenerate QR matrix from text
-        qr = qrcode.QRCode()
-        qr.add_data(decoded_text)
-        qr.make(fit=True)
-        # get_matrix() returns a list of lists of booleans (True for black)
-        # Note: qrcode library includes its own quiet zone by default, 
-        # but we can strip it or use it. get_matrix() includes it.
-        # Let's strip the default 4-module border to use our own quiet_zone control.
-        matrix = qr.get_matrix()
-        border = 4
-        stripped_matrix = [row[border:-border] for row in matrix[border:-border]]
-        return matrix_to_ascii(stripped_matrix, invert, mode)
+    if not decoded_text:
+        return "Failed to decode QR code. The image may be too complex or corrupted."
+
+    # Step 2: Regenerate QR matrix from text
+    qr = qrcode.QRCode()
+    qr.add_data(decoded_text)
+    qr.make(fit=True)
     
-    # Step 3: Fallback to pixel analysis
-    if use_fallback:
-        matrix = image_to_matrix(image_path)
-        if matrix:
-            return matrix_to_ascii(matrix, invert, mode)
+    # get_matrix() returns a list of lists of booleans (True for black)
+    # The default border is 4 modules.
+    matrix = qr.get_matrix()
+    border = 4
+    stripped_matrix = [row[border:-border] for row in matrix[border:-border]]
     
-    return "Failed to decode QR code and fallback analysis failed."
+    return matrix_to_ascii(stripped_matrix, invert, mode)
 
 def main():
-    parser = argparse.ArgumentParser(description="Convert QR code image to ASCII (by decoding or analysis)")
+    parser = argparse.ArgumentParser(description="Convert QR code image to ASCII by decoding and regenerating")
     parser.add_argument("image", help="Path to the QR code image")
     parser.add_argument("-i", "--invert", action="store_true", help="Invert colors")
     parser.add_argument("-m", "--mode", choices=['half', 'full'], default='half', 
                         help="Display mode: 'half' (compact) or 'full' (wider)")
     parser.add_argument("-o", "--output", help="Output file (optional)")
-    parser.add_argument("--no-fallback", action="store_false", dest="use_fallback", 
-                        help="Disable pixel-analysis fallback if decoding fails")
     
     args = parser.parse_args()
     
     try:
-        result = get_qr_ascii(args.image, args.invert, args.mode, args.use_fallback)
+        result = get_qr_ascii(args.image, args.invert, args.mode)
         if args.output:
             with open(args.output, 'w', encoding='utf-8') as f:
                 f.write(result)
