@@ -12,7 +12,8 @@ def matrix_to_ascii(matrix, invert=False, mode="half"):
     num_modules_x = len(matrix[0]) if num_modules_y > 0 else 0
 
     ascii_qr = []
-    quiet_zone = 2
+    # Standard QR quiet zone is 4 modules.
+    qz = 4
 
     if mode == "full":
         black_char = "██"
@@ -20,41 +21,24 @@ def matrix_to_ascii(matrix, invert=False, mode="half"):
         if invert:
             black_char, white_char = white_char, black_char
 
-        for _ in range(quiet_zone):
-            ascii_qr.append(white_char * (num_modules_x + 2 * quiet_zone))
+        for _ in range(qz):
+            ascii_qr.append(white_char * (num_modules_x + 2 * qz))
 
         for y in range(num_modules_y):
-            line = white_char * quiet_zone
+            line = white_char * qz
             for x in range(num_modules_x):
                 line += black_char if matrix[y][x] else white_char
-            line += white_char * quiet_zone
+            line += white_char * qz
             ascii_qr.append(line)
 
-        for _ in range(quiet_zone):
-            ascii_qr.append(white_char * (num_modules_x + 2 * quiet_zone))
+        for _ in range(qz):
+            ascii_qr.append(white_char * (num_modules_x + 2 * qz))
 
     elif mode == "braille":
         # Braille mode (2x4 pixels per character)
-        # Unicode U+2800 block
-        # Bit layout:
-        # 1 4
-        # 2 5
-        # 3 6
-        # 7 8
-        # Corresponding bits in Unicode:
-        # 0 3
-        # 1 4
-        # 2 5
-        # 6 7
-
-        # Braille quiet zone (in units of modules)
-        qz = 2
-        # Round up modules to character boundaries
+        # Braille is ultra-compact but can be hard to scan due to small dots.
         total_x = ((num_modules_x + 2 * qz + 1) // 2) * 2
         total_y = ((num_modules_y + 2 * qz + 3) // 4) * 4
-
-        # Background char (empty Braille)
-        bg = chr(0x2800)
 
         for char_y in range(0, total_y, 4):
             line = ""
@@ -62,8 +46,6 @@ def matrix_to_ascii(matrix, invert=False, mode="half"):
                 byte = 0
 
                 def get_val(dx, dy):
-                    # Map (char_x + dx, char_y + dy) back to QR matrix
-                    # Subtract quiet zone offset
                     mx = char_x + dx - qz
                     my = char_y + dy - qz
                     if 0 <= mx < num_modules_x and 0 <= my < num_modules_y:
@@ -85,7 +67,7 @@ def matrix_to_ascii(matrix, invert=False, mode="half"):
 
     elif mode == "quad":
         # Quadrant mode (2x2 pixels per character)
-        # Using Block Elements U+2580-U+259F
+        # Solid blocks, better scannability than Braille.
         quads = {
             (0, 0, 0, 0): " ",
             (1, 0, 0, 0): "▘",
@@ -105,7 +87,6 @@ def matrix_to_ascii(matrix, invert=False, mode="half"):
             (1, 1, 1, 1): "█",
         }
 
-        qz = 2
         total_x = ((num_modules_x + 2 * qz + 1) // 2) * 2
         total_y = ((num_modules_y + 2 * qz + 1) // 2) * 2
 
@@ -124,28 +105,65 @@ def matrix_to_ascii(matrix, invert=False, mode="half"):
                 line += quads[key]
             ascii_qr.append(line)
 
+    elif mode == "terminal":
+        # Terminal mode using ANSI escape codes for foreground/background colors.
+        # This provides solid 1x2 modules per character cell.
+        # Foreground = top module, Background = bottom module.
+        # Character = U+2580 (Upper half block)
+        # Escape codes: \033[38;5;Xm (FG), \033[48;5;Xm (BG)
+        # X: 0 for black, 15 for white
+        
+        black = "0"
+        white = "15"
+        if invert:
+            black, white = white, black
+
+        total_x = num_modules_x + 2 * qz
+        total_y = ((num_modules_y + 2 * qz + 1) // 2) * 2
+        
+        for char_y in range(0, total_y, 2):
+            line = ""
+            for char_x in range(0, total_x):
+                def get_is_black(x, y):
+                    mx = x - qz
+                    my = y - qz
+                    if 0 <= mx < num_modules_x and 0 <= my < num_modules_y:
+                        return matrix[my][mx]
+                    return False
+
+                top_black = get_is_black(char_x, char_y)
+                bottom_black = get_is_black(char_x, char_y + 1)
+                
+                fg = black if top_black else white
+                bg = black if bottom_black else white
+                
+                line += f"\033[38;5;{fg}m\033[48;5;{bg}m▀"
+            line += "\033[0m" # Reset
+            ascii_qr.append(line)
+
     else:
         # Half-block mode (1x2 pixels per character)
         blocks = {(0, 0): " ", (0, 1): "▄", (1, 0): "▀", (1, 1): "█"}
         if invert:
             blocks = {(1, 1): " ", (1, 0): "▄", (0, 1): "▀", (0, 0): "█"}
 
-        for _ in range((quiet_zone + 1) // 2):
-            ascii_qr.append(blocks[(0, 0)] * (num_modules_x + 2 * quiet_zone))
+        total_y = ((num_modules_y + 2 * qz + 1) // 2) * 2
+        total_x = num_modules_x + 2 * qz
 
-        for y in range(0, num_modules_y, 2):
-            line = blocks[(0, 0)] * quiet_zone
-            for x in range(num_modules_x):
-                top_val = 1 if matrix[y][x] else 0
-                bottom_val = 0
-                if y + 1 < num_modules_y:
-                    bottom_val = 1 if matrix[y + 1][x] else 0
+        for y in range(0, total_y, 2):
+            line = ""
+            for x in range(total_x):
+                def get_val(curr_x, curr_y):
+                    mx = curr_x - qz
+                    my = curr_y - qz
+                    if 0 <= mx < num_modules_x and 0 <= my < num_modules_y:
+                        return 1 if matrix[my][mx] else 0
+                    return 0
+                
+                top_val = get_val(x, y)
+                bottom_val = get_val(x, y + 1)
                 line += blocks[(top_val, bottom_val)]
-            line += blocks[(0, 0)] * quiet_zone
             ascii_qr.append(line)
-
-        for _ in range((quiet_zone + 1) // 2):
-            ascii_qr.append(blocks[(0, 0)] * (num_modules_x + 2 * quiet_zone))
 
     return "\n".join(ascii_qr)
 
@@ -201,9 +219,9 @@ def main():
     parser.add_argument(
         "-m",
         "--mode",
-        choices=["half", "full", "braille", "quad"],
+        choices=["half", "full", "braille", "quad", "terminal"],
         default="half",
-        help="Display mode: 'half' (compact 1x2), 'full' (wide 1x1), 'braille' (ultra-compact 2x4), or 'quad' (compact 2x2)",
+        help="Display mode: 'half' (standard 1x2), 'full' (large 1x1), 'braille' (tiny 2x4, low scanability), 'quad' (compact 2x2, solid), or 'terminal' (compact 1x2, solid colors)",
     )
     parser.add_argument("-o", "--output", help="Output file (optional)")
 
